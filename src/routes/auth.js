@@ -47,4 +47,19 @@ router.post("/login", (req, res) => {
 
 });
 
+router.post("/register", (req, res) => {
+
+    const { username } = req.body;
+
+    const user = {
+        id: uuidv4(),
+        username,
+        createdAt: new Date().toISOString()
+    };
+
+    return res.json({
+        success: true,
+        user
+    });
+});
 module.exports = router;

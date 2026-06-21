@@ -1,16 +1,19 @@
 const jwt = require("jsonwebtoken");
+const { v4: uuidv4 } = require("uuid");
+
 const { sendMessageToQueue } = require("../services/sqs");
+const { redis } = require("../services/redis");
+const Message = require("../models/Message");
 
-const rooms = {}; 
-// { roomId: Set(socketId) }
-
-const users = {}; 
-// { socketId: { userId, username, roomId } }
+const rooms = {};
+const users = {};
 
 function socketHandler(io) {
 
+    // =========================
+    // AUTH MIDDLEWARE
+    // =========================
     io.use((socket, next) => {
-        console.log("HANDSHAKE AUTH:", socket.handshake.auth);
         try {
 
             const token = socket.handshake.auth?.token;
@@ -20,7 +23,6 @@ function socketHandler(io) {
             }
 
             const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
             socket.user = decoded;
 
             next();
@@ -30,46 +32,48 @@ function socketHandler(io) {
         }
     });
 
+    // =========================
+    // REDIS SUBSCRIBER (GLOBAL)
+    // =========================
+    redis.subscribe("chat-room", (message) => {
+
+        const msg = JSON.parse(message);
+
+        io.to(msg.roomId).emit("new_message", msg);
+    });
+
+    // =========================
+    // SOCKET CONNECTION
+    // =========================
     io.on("connection", (socket) => {
 
         console.log(`User connected: ${socket.user.username}`);
 
-        /**
-         * JOIN ROOM
-         */
+        // JOIN ROOM
         socket.on("join_room", ({ roomId }) => {
 
             socket.join(roomId);
 
-            // registra usuário
             users[socket.id] = {
                 userId: socket.user.id,
                 username: socket.user.username,
                 roomId
             };
 
-            if (!rooms[roomId]) {
-                rooms[roomId] = new Set();
-            }
-
+            if (!rooms[roomId]) rooms[roomId] = new Set();
             rooms[roomId].add(socket.id);
 
-            // broadcast de online
             io.to(roomId).emit("room_users", {
                 roomId,
                 users: Array.from(rooms[roomId]).map(id => users[id])
             });
-
-            console.log(`${socket.user.username} entrou na sala ${roomId}`);
         });
 
-        /**
-         * SEND MESSAGE
-         */
+        // SEND MESSAGE
         socket.on("send_message", async ({ roomId, content }) => {
 
             const message = {
-                id: require("uuid").v4(),
+                id: uuidv4(),
                 roomId,
                 userId: socket.user.id,
                 username: socket.user.username,
@@ -77,57 +81,43 @@ function socketHandler(io) {
                 timestamp: new Date().toISOString()
             };
 
-            /**
-             * 1. envia para fila (SQS)
-             * - não bloqueia o socket
-             * - não depende da AWS estar perfeita
-             */
+            // SQS (async)
             sendMessageToQueue(message)
-                .then(() => {
-                    console.log("Mensagem enviada para SQS");
-                })
-                .catch((err) => {
-                    console.error("Erro SQS:", err);
-                });
+                .then(() => console.log("SQS OK"))
+                .catch(err => console.error("SQS error:", err));
 
-            /**
-             * 2. (opcional) feedback imediato no frontend
-             */
+            // MongoDB
+            await Message.create(message);
+
+            // REDIS BROADCAST
+            await redis.publish("chat-room", JSON.stringify(message));
+
+            // feedback opcional
             socket.emit("message_sent", {
                 status: "queued",
                 message
             });
-
         });
 
-        /**
-         * DISCONNECT
-         */
+        // DISCONNECT
         socket.on("disconnect", () => {
 
             const user = users[socket.id];
 
-            if (user) {
+            if (!user) return;
 
-                const { roomId } = user;
+            const { roomId } = user;
 
-                if (rooms[roomId]) {
-                    rooms[roomId].delete(socket.id);
-                }
+            rooms[roomId]?.delete(socket.id);
+            delete users[socket.id];
 
-                delete users[socket.id];
-
-                io.to(roomId).emit("room_users", {
-                    roomId,
-                    users: rooms[roomId]
-                        ? Array.from(rooms[roomId]).map(id => users[id]).filter(Boolean)
-                        : []
-                });
-            }
-
-            console.log(`User desconectado`);
+            io.to(roomId).emit("room_users", {
+                roomId,
+                users: rooms[roomId]
+                    ? Array.from(rooms[roomId]).map(id => users[id]).filter(Boolean)
+                    : []
+            });
         });
-
     });
 }
 

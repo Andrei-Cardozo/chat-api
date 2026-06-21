@@ -6,6 +6,14 @@ const { Server } = require("socket.io");
 const app = require("./app");
 const socketHandler = require("./websocket/socket");
 
+const { connectMongo } = require("./services/mongo");
+
+connectMongo();
+
+const { connectRedis } = require("./services/redis");
+
+connectRedis();
+
 if (!process.env.JWT_SECRET) {
     console.error("FATAL: JWT_SECRET is not configured. Set JWT_SECRET in your environment or .env file.");
     process.exit(1);
