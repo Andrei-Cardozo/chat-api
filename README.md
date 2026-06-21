@@ -80,3 +80,51 @@ O WebSocket não é responsável por persistência
 Redis é utilizado para sincronização entre múltiplas instâncias
 SQS desacopla processamento de mensagens
 MongoDB mantém histórico de mensagens
+
+## API Testing (Thunder Client / Postman)
+1. Criar usuário (login)
+
+Endpoint:
+
+POST /auth/login
+
+Body:
+
+{
+  "username": "Andrei"
+}
+
+Resposta:
+
+{
+  "data": {
+    "token": "JWT_TOKEN",
+    "user": {
+      "id": "uuid",
+      "username": "Andrei"
+    }
+  }
+}
+
+2. Criar / entrar em uma sala
+
+No sistema atual, a sala não precisa ser criada via API separada.
+
+Ela é criada automaticamente quando o usuário entra via WebSocket.
+
+Entrada na sala (WebSocket)
+
+Evento:
+
+join_room
+
+Payload:
+
+{
+  "roomId": "1"
+}
+Resumo do fluxo
+Usuário faz login → recebe token
+Frontend conecta no WebSocket usando token
+Usuário entra em uma sala via join_room
+Se a sala não existir, ela é criada automaticamente no backend
